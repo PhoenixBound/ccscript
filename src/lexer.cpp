@@ -1,11 +1,7 @@
 /* CCScript lexical analyzer/scanner */
 
 
-#include <iostream>
 #include <string>
-#include <sstream>
-#include <iomanip>
-#include <errno.h>
 #include "lexer.h"
 
 using namespace std;
@@ -101,6 +97,18 @@ void Lexer::AddKeyword(const string& kw, symbol sym)
 		case insertbinsym: return "insertbin";
 		case countsym: return "count";
 		case setcountsym: return "setcount";
+		case addsym: return "+";
+		case subsym: return "-";
+		case mulsym: return "*";
+		case divsym: return "/";
+		case expsym: return "**";
+		case modsym: return "%";
+		case bandsym: return "&";
+		case borsym: return "|";
+		case bxorsym: return "^";
+		case bnotsym: return "~";
+		case lshsym: return "<<";
+		case rshsym: return ">>";
 		default: return "INVALID SYMBOL";
 	}
 }
@@ -246,8 +254,11 @@ symbol Lexer::LexNumber()
 	currentstr = "";
 
 	if(current == '-') {
-		negate = true;
 		Next();
+		if (!isdigit(current)) {
+		    return subsym;
+		}
+		negate = true;
 		first = current;
 	}
 
@@ -258,30 +269,55 @@ symbol Lexer::LexNumber()
 		currentstr += current;
 		radix = 16;
 		Next();
-		while(isxdigit(current)) {
-			currentstr += current;
-			Next();
+		while(true) {
+		    if (isxdigit(current)) {
+				currentstr += current;
+				Next();
+			} else if (current == '_') {
+			    Next();
+			} else {
+			    break;
+			}
 		}
-	}
-	else {
+	} else if(first == '0' && toupper(current) == 'B') {
+	    currentstr += first;
+		currentstr += current;
+		radix = 2;
+		Next();
+		while(true) {
+		    if (current == '0' || current == '1') {
+				currentstr += current;
+				Next();
+			} else if (current == '_') {
+			    Next();
+			} else {
+			    break;
+			}
+		}
+	} else {
 		radix = 10;
 		currentstr += first;
-		while(isdigit(current)) {
-			currentstr += current;
-			Next();
+		while(true) {
+		    if (isdigit(current)) {
+				currentstr += current;
+				Next();
+			} else if (current == '_') {
+			    Next();
+			} else {
+			    break;
+			}
 		}
 	}
 
 	if(isalnum(current)) {
 		Error("number has invalid suffix");
 	}
-	unsigned int temp = 0;
-	stringstream ss(currentstr);
-	ss >> setbase(radix) >> temp;
-	if(ss.fail()) {
-		Warning("integer constant capped at 0xffffffff");
-		temp = 0xffffffff;
+	unsigned long long temp = std::strtoull(currentstr.c_str(), nullptr, radix);
+	if (temp > 0xffffffff) {
+	    temp = 0xffffffff;
+	    Warning("integer constant capped at 0xffffffff");
 	}
+
 	currentint = temp;
 
 	if(negate)
@@ -311,21 +347,16 @@ symbol Lexer::LexSymbol()
 			switch(current) {
 			case '/': LexSingleComment(); continue;
 			case '*': if(!LexBlockComment()) return errorsym; continue;
-			default:
-				Error("unexpected character '/'");
-				continue;
+			default: return divsym;
 			}
 
 		case '!':
-		case '~':
-			currentstype = current;
-			Next();
-			if(current != '\"') {
-				Error("string expected");
-				return errorsym;
+		    Next();
+			switch(current) {
+			case 'u': Next(); return unsignedsym;
+			case 's': Next(); return signedsym;
+			default: Error("Only 'u' and 's' are valid bounds assertion modes"); return errorsym;
 			}
-			Next();
-			return LexStringLiteral();
 
 		case '\"':
 			currentstype = ' ';
@@ -350,12 +381,44 @@ symbol Lexer::LexSymbol()
 			else if(isdigit(current) || current == '-') {
 				return LexNumber();
 			}
-			else {
-				char buf[8];
-				snprintf(buf, 8, "%02X", (unsigned int)(current & 0xFF));
-				Error(string("unexpected character 0x") + buf);
-				Next();
-				continue;
+			switch (current) {
+			    case '+': Next(); return addsym;
+				// LexNumber() handles subsym due to sharing the symbol for negation
+				case '*':
+				    Next();
+					if (current == '*') {
+					    Next();
+						return expsym;
+					}
+					return mulsym;
+				// comment logic handles divsym due to sharing the symbol
+				case '%': Next(); return modsym;
+				case '&': Next(); return bandsym;
+				case '|': Next(); return borsym;
+				case '^': Next(); return bxorsym;
+				case '~': Next(); return bnotsym;
+				case '<':
+				    Next();
+					if (current == '<') {
+					    Next();
+						return lshsym;
+					}
+					Error("Unexpected symbol '<'");
+					return errorsym;
+				case '>':
+				    Next();
+					if (current == '>') {
+					    Next();
+						return rshsym;
+					}
+					Error("Unexpected symbol '>'");
+					return errorsym;
+			    default:
+    				char buf[8];
+    				snprintf(buf, 8, "%02X", (unsigned int)(current & 0xFF));
+    				Error(string("unexpected character 0x") + buf);
+    				Next();
+    				continue;
 			}
 		}
 	}
